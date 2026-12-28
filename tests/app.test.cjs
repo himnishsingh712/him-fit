@@ -109,7 +109,7 @@ const go = async h => { w.location.hash = h; await wait(40); };
   click('[data-act=sleepnew]'); await wait(10); setv('[data-act=slf][data-f=from]', '18:00'); setv('[data-act=slf][data-f=to]', '22:00'); click('[data-act=sleepsave]'); await wait(30);
   await go('#energy');
   ok('day split into thirds', ['Early day','Midday','Late day'].every(x => doc.body.textContent.includes(x)) && !$$('.ph .l').some(e => e.textContent === 'Afternoon'), $$('.ph .l').map(e => e.textContent).join());
-  ok('energy screen with breakdown', $('.ecard') && doc.body.textContent.includes('Day tags') && doc.body.textContent.includes('model v2'));
+  ok('energy screen with breakdown', $('.ecard') && doc.body.textContent.includes('Day tags') && doc.body.textContent.includes('model v3'));
   const lastItem = () => { const ds = JSON.parse(w.localStorage.getItem(Object.keys(w.localStorage).find(x => x.endsWith(':days'))) || '{}'); const its = Object.values(ds).flatMap(d => d.items || []); return its[its.length - 1]; };
   await go('#meals'); click('[data-act=logmeal][data-id=breakfast]'); await wait(10); await go('#log'); click('[data-act=cart][data-id=banana][data-n="1"]'); await wait(5); click('[data-act=addcart]'); await wait(60);
   ok('adding to an earlier meal saves the current time', Math.abs(lastItem().t - Date.now()) < 120e3 && lastItem().m === 'breakfast', new Date(lastItem().t).toString());

@@ -19,7 +19,7 @@
 
 const H = 3600e3, MIN = 60e3;
 // v2 from 19 Nov 2026, frozen until 16 Dec 2026. All raw logs are kept, so v1 and v2 can both be re-run over the same days and scored against your ratings.
-export const MODEL_VERSION = 'v2.1';
+export const MODEL_VERSION = 'v3';
 // last-night carry-over: your morning answers partly describe these
 const CARRY = ['debt', 'late', 'jetlag', 'morningfog', 'heavyday', 'hang', 'yparty', 'ysick', 'yfootball', 'latesport', 'latemeal', 'latecaf', 'sleepstreak'];
 // groups that describe the same thing: [keys, weight of 2nd biggest, weight of the rest]
@@ -75,7 +75,14 @@ export function energyAt(inp, t) {
   const a = Math.max(0, (t - inp.wake) / H); // hours since the main wake-up
   const sleepH = Math.max(0, (inp.wake - inp.bed) / H);
   // naps: finished ones before t, and whether t is inside one
-  const naps = (inp.naps || []).filter(n => n.e > n.s && n.s >= inp.wake - H).sort((x, y) => x.s - y.s);
+  const loggedNaps = (inp.naps || []).filter(n => n.e > n.s && n.s >= inp.wake - H).sort((x, y) => x.s - y.s);
+  // Combine the union of overlapping intervals without editing the source logs.
+  const naps = [];
+  for (const n of loggedNaps) {
+    const last = naps.at(-1);
+    if (last && last.e >= n.s) last.e = Math.max(last.e, n.e);
+    else naps.push({...n});
+  }
   const asleep = naps.some(n => t >= n.s && t < n.e);
   const done = naps.filter(n => n.e <= t); const napBefore = naps.reduce((s, n) => s + Math.max(0, Math.min(t, n.e) - n.s), 0) / H;
   let aEff = a; // 'hours awake' for tiredness: a nap resets part of it (a 2 h nap resets 80%)
@@ -214,7 +221,10 @@ export function energyAt(inp, t) {
   //   your rating is read on your own scale (rateBias: how your ratings usually sit vs the model, after 10+ checks);
   //   within 8 points of the model = no change; beyond that, 30% of the extra gap, capped at ±10, fading to 0 over 3 h;
   //   half the pull when the model has strong reasons (score ≤40 or ≥80) and your rating points the other way
-  const rl = (inp.rates || []).filter(r => r.v && r.t <= t && t - r.t < 3 * H).sort((x, y) => y.t - x.t)[0];
+  const recent = (inp.rates || []).filter(r => r.v && r.t <= t && t - r.t < 3 * H).sort((x, y) => y.t - x.t);
+  // Conflicting ratings at the same instant have no reliable winner.
+  const latest = recent[0];
+  const rl = latest && !recent.some(r => r.t === latest.t && r.v !== latest.v) ? latest : null;
   if (rl) { const cache = inp._rbase || (inp._rbase = {}); const base = cache[rl.t] ?? (cache[rl.t] = energyAt({...inp, rates: []}, rl.t).score);
     const target = RATE_SCORE[rl.v] - (inp.rateBias || 0), gap = target - base, DZ = 8;
     let pull = Math.abs(gap) <= DZ ? 0 : 0.3 * (gap - Math.sign(gap) * DZ);
@@ -238,7 +248,7 @@ export function energyDay(inp, now, endMs) {
   const phases = [{n:'Early day', v: phase(cut(0), cut(1))}, {n:'Midday', v: phase(cut(1), cut(2))}, {n:'Late day', v: phase(cut(2), endMs + 1)}];
   // what would help: simulate a change now and see the score 90 min later
   const help = [];
-  if (now < endMs - H && !cur.asleep) {
+  if (now >= inp.wake && now < endMs - H && !cur.asleep) {
     const later = Math.min(endMs, now + 90 * MIN); const base = energyAt(inp, later).score;
     const tryIt = (label, patch) => { const g = energyAt({...inp, ...patch(inp)}, later).score - base; if (g >= 3) help.push({label, gain: g}); };
     tryIt('Eat a proper meal (~500 kcal with protein)', i => ({intakes: [...(i.intakes || []), {t: now, kcal: 500, p: 30, c: 60, f: 15, fib: 6, sug: 8}]}));
