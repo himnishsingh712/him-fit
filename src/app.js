@@ -337,11 +337,15 @@ function pearson(xs, ys) {
 // ================= energy =================
 const atClock = (k, hhmm, afterMidnightIsNext = true) => { const [h, m] = (hhmm || '00:00').split(':').map(Number); const d = parseKey(k); d.setHours(h, m, 0, 0); if (afterMidnightIsNext && h < 6) d.setDate(d.getDate() + 1); return d.getTime(); };
 const minOf = hhmm => { const [h, m] = (hhmm || '00:00').split(':').map(Number); return h * 60 + m; };
-// bedtime belongs to the night before day k: evening times are on k-1, after-midnight times on k
-const bedMs = (k, hhmm) => { const [h, m] = hhmm.split(':').map(Number); const d = parseKey(k); if (h >= 12) d.setDate(d.getDate() - 1); d.setHours(h, m, 0, 0); return d.getTime(); };
+// Day k contains the wake time. Only a start later on the clock crosses midnight.
+const bedMs = (k, hhmm, wake) => {
+  const d = new Date(atClock(k, hhmm, false));
+  if (minOf(hhmm) > minOf(wake)) d.setDate(d.getDate() - 1);
+  return d.getTime();
+};
 function sleepTimes(k) { const p = PROF() || {}; const ci = S.days[k]?.ci || {}; const mc = ci.mc;
   if ((!mc || mc.skipped) && ci.slp) return {bed: ci.slp.s, wake: ci.slp.e, real: false}; // from the sleep button, before the morning questions
-  const bed = mc?.bed || p.bed || '01:00', wake = mc?.wake || p.wake || '09:00'; return {bed: bedMs(k, bed), wake: atClock(k, wake, false), real: !!(mc && mc.bed && !mc.skipped && mc.sq != null)}; }
+  const bed = mc?.bed || p.bed || '01:00', wake = mc?.wake || p.wake || '09:00'; return {bed: bedMs(k, bed, wake), wake: atClock(k, wake, false), real: !!(mc && mc.bed && !mc.skipped && mc.sq != null)}; }
 // sleep button: one 'Going to sleep' / 'I'm awake' pair for night sleep and naps
 // the start is kept in config (zz) AND as a backup on that day (ci.zz), so a sync can't erase it
 function sleepStartAt() { const z = CFG().zz?.t; if (z) return z; const t = todayKey(); for (const kk of [t, addDays(t, -1)]) { const b = S.days[kk]?.ci?.zz; if (b) return b; } return null; }
@@ -394,7 +398,7 @@ function energyInput(k) {
 }
 // the bedtime you reported the next morning, if any (ends that day's curve)
 function realBedMs(k) { const nk = addDays(k, 1); const zz = sleepStartAt(); if (zz && keyAt(zz) === k && zz > sleepTimes(k).wake + 3600e3) return zz;
-  const sp = S.days[nk]?.ci?.slp; if (sp && keyAt(sp.s) === k && !S.days[nk]?.ci?.mc?.bed) return sp.s; const mc = S.days[nk]?.ci?.mc; if (!mc || mc.skipped || !mc.bed) return null; const b = bedMs(nk, mc.bed), w = sleepTimes(k).wake; return b > w + 3600e3 ? b : null; }
+  const sp = S.days[nk]?.ci?.slp; if (sp && keyAt(sp.s) === k && !S.days[nk]?.ci?.mc?.bed) return sp.s; const mc = S.days[nk]?.ci?.mc; if (!mc || mc.skipped || !mc.bed) return null; const b = bedMs(nk, mc.bed, mc.wake), w = sleepTimes(k).wake; return keyAt(b) === k && b > w + 3600e3 ? b : null; }
 function dayEnd(k) { return realBedMs(k) ?? endOfDayMs(k); }
 function energyFor(k, now = Date.now(), opt = {}) { const inp = energyInput(k); if (opt.noRates) inp.rates = []; const rb = realBedMs(k); const end = rb ?? Math.max(endOfDayMs(k), Math.min(now, endOfDayMs(k) + 3 * 3600e3)); const ci = S.days[k]?.ci || {}; return {inp, ...energyDay(inp, Math.min(now, end), end), end, rates: ci.er || [], evs: ci.ev || []}; }
 function addHit(k, n) {
@@ -410,7 +414,7 @@ const napHours = ci => sum((ci?.naps || []).map(n => Math.max(0, n.e - n.s))) / 
 const fmtH = h => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}`; };
 // one Sleep card: night sleep and naps together; + Add sleep classifies by time (same rule as the sleep button)
 function nightOf(k) { const ci = S.days[k]?.ci || {}; const mc = ci.mc && !ci.mc.skipped ? ci.mc : null;
-  if (mc?.bed && mc?.wake) return {s: bedMs(k, mc.bed), e: atClock(k, mc.wake, false)}; if (ci.slp) return {s: ci.slp.s, e: ci.slp.e}; return null; }
+  if (mc?.bed && mc?.wake) return {s: bedMs(k, mc.bed, mc.wake), e: atClock(k, mc.wake, false)}; if (ci.slp) return {s: ci.slp.s, e: ci.slp.e}; return null; }
 function sleepCard(k) {
   const ci = S.days[k]?.ci || {}; const nt = nightOf(k); const naps = (ci.naps || []).slice().sort((a, b) => a.s - b.s);
   const row = (kind, id, s0, e0) => `<button class="li linkish" style="width:100%" data-act="sleepedit" data-id="${id}" data-kind="${kind}"><div class="main"><div class="t" style="font-weight:600">${kind === 'night' ? 'Night' : 'Nap'}</div><div class="s">${tlabel(s0)} → ${tlabel(e0)}</div></div><b>${fmtH((e0 - s0) / 3600e3)}</b></button>`;
@@ -422,7 +426,7 @@ function sleepCard(k) {
 }
 function saveSleep(k, from, to, editKind, editId) {
   const d = day(k); d.ci = d.ci || {};
-  const fh = +from.split(':')[0]; const nS = bedMs(k, from), nE = atClock(k, to, false); const nightLike = (fh >= 20 || fh < 8 || nE - nS >= 5 * 3600e3) && nE > nS && nE - nS < 16 * 3600e3;
+  const fh = +from.split(':')[0]; const nS = bedMs(k, from, to), nE = atClock(k, to, false); const nightLike = ((fh >= 20 && minOf(from) > minOf(to)) || fh < 8 || nE - nS >= 5 * 3600e3) && nE > nS && nE - nS < 16 * 3600e3;
   // remove the entry being edited first
   if (editKind === 'nap') d.ci.naps = (d.ci.naps || []).filter(n => n.id !== editId);
   if (editKind === 'night') clearNight(d);
@@ -825,7 +829,7 @@ function morningCard(k) {
   const sp = d.ci?.slp; const m = S.mc || (S.mc = sp ? {bed: hhmm(sp.s), wake: hhmm(sp.e), sq: null, mood: null, feel: null, yr: null, lc: null} : {bed: p.bed || '01:00', wake: Date.now() >= atClock(k, p.wake || '09:00', false) ? (p.wake || '09:00') : hhmm(Date.now()), sq: null, mood: null, feel: null, yr: null, lc: null});
   const row = (f, label, words) => `<div class="fl">${label}<div class="seg5">${words.map((w, i) => `<button class="${m[f] === i ? 'on' : ''}" data-act="mcset" data-f="${f}" data-v="${i}">${w}</button>`).join('')}</div></div>`;
   const hasY = y && hasData(y);
-  const sl = (() => { const b = bedMs(k, m.bed), w = atClock(k, m.wake, false); return (w - b) / 3600e3; })();
+  const sl = (() => { const b = bedMs(k, m.bed, m.wake), w = atClock(k, m.wake, false); return (w - b) / 3600e3; })();
   return `<div class="card span2 mcard"><div class="row"><h2>${new Date().getHours() < 14 ? 'Good morning' : 'Morning check-in'}${p.name ? ', ' + esc(p.name) : ''}</h2><a href="#" class="small muted" data-act="mcskip">Skip today</a></div>
     <div class="g2"><label class="fl">Went to sleep<input class="field" type="time" value="${m.bed}" data-mc="bed"></label><label class="fl">Woke up<input class="field" type="time" value="${m.wake}" data-mc="wake"></label></div>
     <div class="muted small" id="mcsl">${sl > 0 && sl < 16 ? `${sl.toFixed(1)} h of sleep` : 'Check the times'}</div>
@@ -836,7 +840,7 @@ function morningCard(k) {
 }
 function saveMorning(k) { { const st = sleepStartAt(); if (st && Date.now() - st > 3600e3) { const c0 = CFG(); delete c0.zz; saveConfig(c0); const kb = keyAt(st), db = S.days[kb]; if (db?.ci?.zz) { delete db.ci.zz; touch(kb); } } }
   const m = S.mc; const d = day(k); d.ci = d.ci || {};
-  const b = bedMs(k, m.bed), w = atClock(k, m.wake, false); const sl = Math.round((w - b) / 3600e3 * 4) / 4;
+  const b = bedMs(k, m.bed, m.wake), w = atClock(k, m.wake, false); const sl = Math.round((w - b) / 3600e3 * 4) / 4;
   d.ci.mc = {bed: m.bed, wake: m.wake, sq: m.sq, mood: m.mood, feel: m.feel, t: Date.now()}; if (m.tags?.length) d.ci.tags = m.tags.slice();
   if (sl > 0 && sl < 16) d.ci.sl = sl;
   const yk = addDays(k, -1), y = S.days[yk];
@@ -1350,7 +1354,7 @@ document.addEventListener('change', e => {
   if (act === 'ci') { d.ci = d.ci || {}; const f = el.dataset.f; const v = el.value === '' ? null : +el.value; if (v == null || isNaN(v)) { delete d.ci[f]; if (f === 'w') delete d.ci.wt; } else { d.ci[f] = v; if (f === 'w') d.ci.wt = k === todayKey() ? Date.now() : atClock(k, (PROF()?.wake || '09:00'), false); } touch(k); if (f === 'w' && v != null && !isNaN(v)) { toast(`✓ Weight saved · ${v} kg`); okMark('[data-act=ci][data-f=w]'); } }
   if (act === 'tapein') { d.ci = d.ci || {}; const f = el.dataset.f; const v = el.value === '' ? null : +el.value; if (v == null || isNaN(v)) delete d.ci[f]; else d.ci[f] = Math.round(v * IN * 10) / 10; touch(k); }
   if (act === 'slf') { if (el.value && S.sheet) S.sheet[el.dataset.f] = el.value; }
-  if (act === 'sleeptime') { d.ci = d.ci || {}; const mc = d.ci.mc && !d.ci.mc.skipped ? d.ci.mc : (d.ci.mc = {bed: PROF()?.bed || '01:00', wake: PROF()?.wake || '09:00', t: Date.now()}); mc[el.dataset.f] = el.value; const sl = Math.round((atClock(k, mc.wake, false) - bedMs(k, mc.bed)) / 3600e3 * 4) / 4; if (sl > 0 && sl < 16) d.ci.sl = sl; touch(k); toast(`✓ Sleep saved${sl > 0 && sl < 16 ? ' · ' + fmtH(sl) : ''}`); okMark(`[data-act=sleeptime][data-f=${el.dataset.f}]`); }
+  if (act === 'sleeptime') { d.ci = d.ci || {}; const mc = d.ci.mc && !d.ci.mc.skipped ? d.ci.mc : (d.ci.mc = {bed: PROF()?.bed || '01:00', wake: PROF()?.wake || '09:00', t: Date.now()}); mc[el.dataset.f] = el.value; const sl = Math.round((atClock(k, mc.wake, false) - bedMs(k, mc.bed, mc.wake)) / 3600e3 * 4) / 4; if (sl > 0 && sl < 16) d.ci.sl = sl; touch(k); toast(`✓ Sleep saved${sl > 0 && sl < 16 ? ' · ' + fmtH(sl) : ''}`); okMark(`[data-act=sleeptime][data-f=${el.dataset.f}]`); }
   if (act === 'cartset') { const id = el.dataset.id, base = +el.dataset.base || 0; const c = S.cart[id] || (S.cart[id] = {q: 0, o: {...sauceDefaults(FMAP[id])}}); c.q = Math.max(-base, roundStep(el.value, stepOf(id)) - base); if (FMAP[id].param && !c.o[FMAP[id].param.key]) c.o[FMAP[id].param.key] = FMAP[id].param.def; if (id === 'dosa' && c.q) S.dosaMode = 'n'; render(); }
   if (act === 'itemqset') { const it = (d.items || []).find(x => x.id === el.dataset.id); if (it) { it.q = Math.max(stepOf(it.f), roundStep(el.value, stepOf(it.f)) || it.q); touch(k); toast(`✓ Updated · ${fq(it.q)}`); okMark(`[data-act=itemqset][data-id="${it.id}"]`); } }
   if (act === 'trtime') { if (el.value && S.sheet) S.sheet.time = el.value; }
@@ -1373,7 +1377,7 @@ document.addEventListener('input', e => {
   if (el.dataset?.tape && S.sheet?.type === 'tape') { S.sheet.vals[el.dataset.tape] = el.value; return; }
   if (el.dataset?.tapedate && S.sheet?.type === 'tape') { S.sheet.date = el.value; return; }
   if (el.dataset?.nap) { S.napDraft = S.napDraft || {s: hhmm(Date.now() - 3600e3), e: hhmm(Date.now())}; S.napDraft[el.dataset.nap] = el.value; return; }
-  if (el.dataset?.mc && S.mc) { S.mc[el.dataset.mc] = el.value; const sl = (atClock(S.date, S.mc.wake, false) - bedMs(S.date, S.mc.bed)) / 3600e3; const o = document.getElementById('mcsl'); if (o) o.textContent = sl > 0 && sl < 16 ? `${sl.toFixed(1)} h of sleep` : 'Check the times'; return; }
+  if (el.dataset?.mc && S.mc) { S.mc[el.dataset.mc] = el.value; const sl = (atClock(S.date, S.mc.wake, false) - bedMs(S.date, S.mc.bed, S.mc.wake)) / 3600e3; const o = document.getElementById('mcsl'); if (o) o.textContent = sl > 0 && sl < 16 ? `${sl.toFixed(1)} h of sleep` : 'Check the times'; return; }
   const f = el.dataset?.pf; if (!f || !S.pf) return;
   S.pf[f] = el.value; const pv = document.getElementById('pfprev'); if (pv) pv.innerHTML = pfPreview();
   if (f === 'weightKg' || f === 'targetKg') { clearTimeout(S.pfT); S.pfT = setTimeout(() => { const a = document.activeElement?.dataset?.pf; render(); if (a) { const x = document.querySelector(`[data-pf="${a}"]`); if (x) { x.focus(); const L = x.value.length; try { x.setSelectionRange(L, L); } catch (er) {} } } }, 900); }

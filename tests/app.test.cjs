@@ -87,6 +87,13 @@ const go = async h => { w.location.hash = h; await wait(40); };
   await logEv('cool'); ok('list is closed by default', !$('[data-act=evdel]') && $$('[data-act=evtoggle]').some(e => e.textContent.includes('(2)')), $$('h2').map(e => e.textContent).join(',') + ' | ' + $$('[data-act=evtoggle]').length + ' | ' + txt('.toast'));
   click('[data-act=evtoggle][data-id=moments]'); await wait(10); ok('list opens on tap', $$('[data-act=evdel]').length === 2,  $$('[data-act=evtoggle]').map(e => e.dataset.id + ':' + e.textContent).join());
   click('[data-act=evdel]'); await wait(10); ok('moment removed', $$('[data-act=evdel]').length === 1);
+  // Replay a late shift even on machines that run the tests before noon.
+  for (const [start, end] of [['12:15','19:15'],['23:15','06:15']]) {
+    click('[data-act=sleepnew]'); await wait(10);
+    setv('[data-act=slf][data-f=from]', start); setv('[data-act=slf][data-f=to]', end);
+    click('[data-act=sleepsave]'); await wait(30);
+    ok('seven-hour sleep ' + start + ' to ' + end, $$('[data-act=sleepedit][data-kind=night]').length === 1 && doc.body.textContent.includes('Night sleep saved · 7 h') && !$$('[data-act=sleepedit][data-kind=nap]').length);
+  }
   if (new Date().getHours() >= 10) {
     const hh = x => String(x).padStart(2, '0'), wk = new Date(Date.now() - 4 * 3600e3);
     const bd = new Date(wk.getTime() - 7 * 3600e3);
